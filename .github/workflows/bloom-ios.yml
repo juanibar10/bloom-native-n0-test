@@ -1,0 +1,56 @@
+name: Build Bloom iOS container (unsigned)
+# Runs only when the container itself (bloom-ios/**) changes or is started by hand: a Bloom frontend deploy never triggers it. The container carries no Bloom code or data:
+# the real server origin is written into the IPA later, on the signing PC.
+on:
+  push:
+    branches: [main]
+    paths: ['bloom-ios/**', '.github/workflows/bloom-ios.yml']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Container version (MARKETING_VERSION)'
+        default: ''
+        required: false
+      build:
+        description: 'Build number (CURRENT_PROJECT_VERSION)'
+        default: ''
+        required: false
+jobs:
+  build:
+    runs-on: xcode-27
+    permissions:
+      contents: read
+    env:
+      V: ${{ inputs.version }}
+      B: ${{ inputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate inputs
+        run: |
+          [[ -z "$V" || "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version"; exit 1; }
+          [[ -z "$B" || "$B" =~ ^[0-9]+$ ]] || { echo "bad build"; exit 1; }
+      - run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: bloom-ios
+        run: xcodegen generate
+      - name: Build for physical iPhone without signing
+        working-directory: bloom-ios
+        run: |
+          OVERRIDES=()
+          [ -n "$V" ] && OVERRIDES+=("MARKETING_VERSION=$V")
+          [ -n "$B" ] && OVERRIDES+=("CURRENT_PROJECT_VERSION=$B")
+          xcodebuild -project Bloom.xcodeproj -scheme Bloom -configuration Release -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath derived "${OVERRIDES[@]}" CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned IPA
+        working-directory: bloom-ios
+        run: |
+          mkdir -p package/Payload
+          cp -R derived/Build/Products/Release-iphoneos/Bloom.app package/Payload/
+          (cd package && zip -qry ../Bloom-unsigned.ipa Payload)
+          shasum -a 256 Bloom-unsigned.ipa | tee Bloom-unsigned.ipa.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bloom-unsigned
+          path: |
+            bloom-ios/Bloom-unsigned.ipa
+            bloom-ios/Bloom-unsigned.ipa.sha256
+          retention-days: 1
