@@ -1,0 +1,26 @@
+name: Build unsigned iOS test IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: xcode-27
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Build for physical iPhone without signing
+        run: xcodebuild -project BloomNativeTest.xcodeproj -scheme BloomNativeTest -configuration Release -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath derived CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p package/Payload
+          cp -R derived/Build/Products/Release-iphoneos/BloomNativeTest.app package/Payload/
+          (cd package && zip -qry ../BloomNativeTest-unsigned.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BloomNativeTest-unsigned
+          path: BloomNativeTest-unsigned.ipa
+          retention-days: 1
